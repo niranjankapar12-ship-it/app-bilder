@@ -1,0 +1,86 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'Name of the App'
+        required: true
+      package_id:
+        description: 'Package ID (e.g. com.user.myapp)'
+        required: true
+      app_mode:
+        description: 'url or html'
+        required: true
+      app_content:
+        description: 'Website URL or Base64 HTML code'
+        required: true
+      theme_color:
+        description: 'Primary theme hex color'
+        required: false
+        default: '#2563eb'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Cordova
+        run: npm install -g cordova
+
+      - name: Create & Configure Cordova Project
+        env:
+          APP_NAME: ${{ github.event.inputs.app_name }}
+          PACKAGE_ID: ${{ github.event.inputs.package_id }}
+          APP_MODE: ${{ github.event.inputs.app_mode }}
+          APP_CONTENT: ${{ github.event.inputs.app_content }}
+          THEME_COLOR: ${{ github.event.inputs.theme_color }}
+        run: |
+          cordova create app_project "$PACKAGE_ID" "$APP_NAME"
+          cd app_project
+          cordova platform add android
+          node -e '
+            const fs = require("fs");
+            const mode = process.env.APP_MODE;
+            const raw = process.env.APP_CONTENT || "";
+            const theme = /^#[0-9a-fA-F]{6}$/.test(process.env.THEME_COLOR || "")
+              ? process.env.THEME_COLOR
+              : "#2563eb";
+            if (mode === "url") {
+              const target = raw.startsWith("http://") || raw.startsWith("https://")
+                ? raw
+                : Buffer.from(raw, "base64").toString("utf8");
+              if (!/^https?:\/\//i.test(target)) {
+                throw new Error("Invalid URL protocol");
+              }
+              const safeUrl = JSON.stringify(target);
+              const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="${theme}"><script>window.location.replace(${safeUrl});</script></head><body></body></html>`;
+              fs.writeFileSync("www/index.html", html, "utf8");
+            } else {
+              const decoded = Buffer.from(raw, "base64").toString("utf8");
+              fs.writeFileSync("www/index.html", decoded, "utf8");
+            }
+          '
+          cordova build android
+
+      - name: Upload Generated APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.inputs.app_name }}-APK
+          path: app_project/platforms/android/app/build/outputs/apk/debug/app-debug.apk
